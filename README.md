@@ -3,7 +3,8 @@
 **ASHANA** is a 2D multi-agent behavioral simulation of a two-level university canteen (`12:30 – 14:00`), modeling pedestrian queue dynamics, thermal discomfort migration, group seat-reservation tactics, staff patrol attention cones, and low-exposure navigation under uncertainty.
 
 <p align="center">
-  <img src="ashana_demo.gif" alt="ASHANA 2D Canteen Simulation Demo" width="900"/>
+  
+  <![ASHANA 2D Canteen Simulation Demo](ashana_demo.gif)/>
 </p>
 
 ---
@@ -22,6 +23,8 @@
   - Canteen staff remain stationed behind the `FOOD TAKE` counter with a narrow service vision cone, stepping out roughly every 20 minutes for a routine upper-hall sweep and only occasionally inspecting the lower hall.
 - **Protagonist Tactical Policy (`ASHANA`):**
   - Enters mid-rush (`12:50`), blends into the `WATER/DRINK` dispenser micro-queue for behavioral legitimacy, evaluates candidate seats in the lower hall using a multi-criteria score (**structural occlusion**, **social camouflage**, **exit degrees of freedom**, and **distance from staff**), performs mid-meal bottle refills, and retreats to the `WC` if suspicion approaches threshold.
+
+
 
 ---
 
