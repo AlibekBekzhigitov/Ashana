@@ -2,10 +2,7 @@
 
 **ASHANA** is a 2D multi-agent behavioral simulation of a two-level university canteen (`12:30 – 14:00`), modeling pedestrian queue dynamics, thermal discomfort migration, group seat-reservation tactics, staff patrol attention cones, and low-exposure navigation under uncertainty.
 
-<p align="center">
-  
-  <![ASHANA 2D Canteen Simulation Demo](ashana_demo.gif)/>
-</p>
+![ASHANA 2D Canteen Simulation Demo](Simulation/ashana_demo.gif)
 
 ---
 
@@ -24,8 +21,6 @@
 - **Protagonist Tactical Policy (`ASHANA`):**
   - Enters mid-rush (`12:50`), blends into the `WATER/DRINK` dispenser micro-queue for behavioral legitimacy, evaluates candidate seats in the lower hall using a multi-criteria score (**structural occlusion**, **social camouflage**, **exit degrees of freedom**, and **distance from staff**), performs mid-meal bottle refills, and retreats to the `WC` if suspicion approaches threshold.
 
-
-
 ---
 
 ## Quick Start
@@ -38,6 +33,6 @@
 ### Installation & Run
 ```bash
 git clone [https://github.com/](https://github.com/)<your-username>/ashana.git
-cd ashana
+cd ashana/Simulation
 pip install pygame pillow
 python ashana_sim.py
