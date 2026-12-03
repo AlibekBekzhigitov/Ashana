@@ -5,3 +5,13 @@ __pycache__/
 .DS_Store
 .idea/
 *.tmp.gif
+
+.DS_Store
+.idea/
+.venv/
+__pycache__/
+
+.DS_Store
+.idea/
+.venv/
+__pycache__/

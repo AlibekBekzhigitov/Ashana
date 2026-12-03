@@ -1,0 +1,8 @@
+patrol_interval_label,patrol_interval_min,runs,UP_RANDOM_caught_pct,UP_TACTICAL_caught_pct,DOWN_RANDOM_caught_pct,DOWN_TACTICAL_caught_pct,seat_effect_UP_pct_pts,seat_effect_DOWN_pct_pts,floor_effect_random_pct_pts,UP_RANDOM_exp_sec,UP_TACTICAL_exp_sec,DOWN_RANDOM_exp_sec,DOWN_TACTICAL_exp_sec
+Never (Counter),0.0,1000,12.1,5.8,0.0,0.0,6.3,0.0,12.1,4.42,3.43,0.0,0.0
+Every 30 min,30.0,1000,12.2,6.8,4.3,0.6,5.4,3.7,7.9,4.63,4.06,1.41,1.32
+Every 20 min,20.0,1000,14.3,7.9,6.0,1.6,6.4,4.4,8.3,5.04,5.3,1.96,1.9
+Every 15 min,15.0,1000,15.3,7.3,10.2,2.1,8.0,8.1,5.1,5.3,5.03,2.85,2.65
+Every 10 min,10.0,1000,22.3,10.9,11.3,2.6,11.4,8.7,11.0,5.96,5.68,3.3,3.47
+Every 6 min,6.0,1000,27.0,18.2,18.8,6.4,8.8,12.4,8.2,6.54,7.38,4.75,5.18
+Every 4 min,4.0,1000,31.6,20.3,32.2,9.8,11.3,22.4,-0.6,6.87,7.62,6.34,6.96
