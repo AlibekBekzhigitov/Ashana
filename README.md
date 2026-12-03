@@ -8,7 +8,7 @@
 
 > **Preprint (Paper 1):** *Spatial Visibility, Seat Selection, and Observer Patrol Schedules in a Multi-Level University Cafeteria: A Factorial Agent-Based Simulation and Symmetric Ablation Study* — see [`paper/paper_v1.md`](paper/paper_v1.md).
 
-![ASHANA 2D Canteen Simulation Demo](Simulation/ashana_demo.gif)
+![ASHANA 2D Canteen Simulation Demo](Simulation/First_simulation/ashana_demo.gif)
 
 ---
 
