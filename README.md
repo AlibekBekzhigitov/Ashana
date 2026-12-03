@@ -10,6 +10,8 @@
 
 ![ASHANA 2D Canteen Simulation Demo](Simulation/ashana_demo.gif)
 
+<video src="Simulation/ashana_v1_replay.mp4" autoplay loop muted playsinline width="100%"></video>
+
 ---
 
 ## Key Methodological & Experimental Results (`v1.6.1`)
