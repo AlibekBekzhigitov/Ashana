@@ -84,3 +84,30 @@ python3 Simulation/fixed_ashana_simulation.py
 
 # Full 28,000-episode CRN factorial sweep
 python3 Simulation/fixed_ashana_simulation.py --sweep --runs 1000
+
+
+Ashana/
+├── README.md
+├── paper/
+│   └── paper_v1.md                                # Preprint manuscript (Paper 1: Solo-agent factorial & ablation study)
+├── Simulation/
+│   ├── fixed_ashana_simulation.py                 # ASHANA v1.6.1 engine (CRN 2x2 sweep + interactive Pygame replay)
+│   └── First_simulation/ashana_demo.gif           # Visual simulation preview
+├── data/
+│   ├── matrix_2x2_results.csv                     # v1.4/v1.5 baseline summary (N = 1,000/cell)
+│   ├── matrix_2x2_ablation_v16.csv                # v1.6.1 symmetric ablation summary with 95% CIs & Duty%
+│   └── episodes_log_v16.csv                       # Full 28,000-episode solo CRN dataset
+├── group_behavior/
+│   ├── ashana_v2_groups.py                        # ASHANA v2.2 group coordination engine (K in {1,2,3,4,6})
+│   └── data/
+│       ├── group_matrix_v22_peak.csv              # Peak demand group summary matrix (demand_scale = 1.0)
+│       ├── group_matrix_v22_mod.csv               # Moderate demand sensitivity summary (demand_scale = 0.65)
+│       └── group_matrix_v22_nohead.csv            # Scout head-start ablation summary (--no-scout-head-start)
+└── visual_groups/
+    ├── group_behavior_analysis.py                 # Statistical summary & 300 dpi figure generator
+    ├── data/
+    │   └── paired_contrasts_v22_peak.csv          # Paired CRN policy contrasts with 95% CIs
+    └── figures/
+        ├── fig1_success_rate_v22.png              # Joint seated & undetected success rate (UP vs. DOWN)
+        ├── fig2_mechanism_up_v22.png              # Seat-waiting time vs. threshold crossing decomposition
+        └── fig3_ablation_cohesion_v22.png         # Scout head-start ablation & table cohesion decay
