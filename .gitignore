@@ -21,3 +21,4 @@ group_behavior/archive_v20/
 group_behavior/archive_v20/
 *.mp4
 .DS_Store
+group_behavior/data/group_episodes_*.csv

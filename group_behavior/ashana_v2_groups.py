@@ -17,15 +17,12 @@ except ImportError:
     HAS_VIDEO = False
 
 # =====================================================================
-# ASHANA v2.2 — Paper 2 Final Audit-Proof Release:
-#   1. Split WAIT_TEAM (synchronization) vs WAIT_SEAT (seat scarcity)
-#      with continuous trajectory segments (no sample_at holes)
-#   2. Finite waiting patience (default 240s) -> floor switch / split seating,
-#      plus explicit `all_seated` & `seated_and_undetected` outcome flags
-#   3. Configurable `--scout-head-start` (True = scout skips water queue,
-#      False = scout queues for water with group then races ahead to reserve)
-#   4. Bounded saturating spillover (cap 500.0), K in {1, 2, 3, 4, 6},
-#      and configurable `--demand-scale` (1.0 peak vs 0.65 moderate)
+# ASHANA v2.3 — Paper 2 Audit-Proof Final Release:
+#   1. Strict non-overlapping trajectory segments (truncates prior hold
+#      segments at t0 before appending; eliminates WAIT_TEAM overlap bug)
+#   2. Logs `final_floor` alongside initial target `floor`
+#   3. Patience sensitivity (`--max-wait-sec 120 / 240 / 480`) & calibrated
+#      moderate demand (`--demand-scale 0.08` vs peak `1.0`)
 # =====================================================================
 
 WIDTH, HEIGHT = 1440, 880
@@ -468,25 +465,32 @@ class AgentRecord:
         self.reserved_chair = None
         self.segments = []
 
+    def _truncate_at(self, t_cut):
+        """Strictly truncates or removes any future placeholder segments beyond t_cut."""
+        while self.segments and self.segments[-1][0] >= t_cut - 1e-6:
+            self.segments.pop()
+        if self.segments and self.segments[-1][1] > t_cut:
+            prev = self.segments[-1]
+            self.segments[-1] = (prev[0], t_cut, prev[2], prev[3], prev[4], prev[5], prev[6], prev[7])
+
     def add_segment(self, t0, t1, floor, p0, p1, state):
-        if t1 > t0:
-            # Close any tiny floating-point gap cleanly if continuous at same pos
-            if self.segments and t0 > self.segments[-1][1] and dist2d(self.segments[-1][4], p0) < 1e-3:
-                prev = self.segments[-1]
-                self.segments[-1] = (prev[0], t0, prev[2], prev[3], prev[4], prev[5], prev[6], prev[7])
-            self.segments.append((t0, t1, floor, p0, p1, state, self.has_tray, self.has_bottle))
+        if t1 <= t0:
+            self.floor = floor
+            self.pos = p1
+            self.state = state
+            return
+        self._truncate_at(t0)
+        if self.segments and t0 > self.segments[-1][1] and dist2d(self.segments[-1][4], p0) < 1e-3:
+            prev = self.segments[-1]
+            self.segments[-1] = (prev[0], t0, prev[2], prev[3], prev[4], prev[5], prev[6], prev[7])
+        self.segments.append((t0, t1, floor, p0, p1, state, self.has_tray, self.has_bottle))
         self.floor = floor
         self.pos = p1
         self.state = state
 
-    def extend_hold_until(self, t_end, state):
-        if self.segments and t_end > self.segments[-1][1]:
-            prev = self.segments[-1]
-            if prev[5] == state and dist2d(prev[4], self.pos) < 1e-3:
-                self.segments[-1] = (prev[0], t_end, prev[2], prev[3], prev[4], state, self.has_tray, self.has_bottle)
-            else:
-                self.segments.append((prev[1], t_end, self.floor, self.pos, self.pos, state, self.has_tray, self.has_bottle))
-        self.state = state
+    def finish_hold_at(self, t_now):
+        """Explicitly closes an open-ended hold segment at t_now without leaving an overhang."""
+        self._truncate_at(t_now)
 
     def sample_at(self, t):
         if not self.segments:
@@ -512,12 +516,10 @@ class AgentRecord:
 
 class GroupCanteenSim:
     """
-    ASHANA v2.2 — Paper 2 Final Audit-Proof Model:
-    - Separates WAIT_TEAM (intra-group synchronization) from WAIT_SEAT (seat scarcity)
-      with gapless trajectories
-    - Enforces finite patience (default 240s) before fallback (floor switch / split seating / exit)
-    - Explicit `seated_count`, `all_seated`, and `seated_and_undetected` outcomes
-    - Configurable `scout_head_start` (True = scout skips water queue; False = scout queues with group)
+    ASHANA v2.3 — Audit-Proof Group Coordination Model:
+    - Strictly non-overlapping trajectory segments (no WAIT_TEAM overhang)
+    - Explicit `final_floor` tracking alongside initial `target_floor`
+    - Configurable patience (`max_wait_sec`: 120 / 240 / 480s) & demand scale (`0.08` moderate vs `1.0` peak)
     """
     def __init__(self, seed=42, patrol_interval=900.0, target_floor='DOWN',
                  group_size=4, policy='CLUSTER_PREF', spillover_gamma=0.50,
@@ -530,6 +532,7 @@ class GroupCanteenSim:
 
         self.patrol_interval = patrol_interval
         self.target_floor = target_floor
+        self.final_floor = target_floor
         self.group_size = group_size
         self.policy = 'CLUSTER_PREF' if (group_size == 1 and policy == 'SCOUT_RESERVE') else policy
         self.spillover_gamma = spillover_gamma
@@ -559,7 +562,6 @@ class GroupCanteenSim:
         self.next_agent_id = 1
         self.next_group_id = 1
 
-        # Staff state & timeline
         self.staff = AgentRecord(0, 'STAFF')
         self.staff.floor = 'UP'
         self.staff.pos = STAFF_STATION
@@ -568,7 +570,6 @@ class GroupCanteenSim:
         self.staff_away_time = 0.0
         self._patrol_depart_time = None
 
-        # Target Group state & metrics
         self.target_members = []
         self.group_status = "PENDING"
         self.group_outcome = f"K={group_size} [{self.policy}] enters at {self.format_time(self.group_arrival_time)}"
@@ -579,7 +580,6 @@ class GroupCanteenSim:
         self.member_ever_seated = [False] * group_size
         self.fallback_used = 'NONE'
 
-        # Uncensored & split waiting exposure metrics
         self.group_uncensored_exp_sec = 0.0
         self.group_uncensored_seated_sec = 0.0
         self.group_uncensored_moving_sec = 0.0
@@ -589,13 +589,11 @@ class GroupCanteenSim:
         self.group_wait_team_agent_sec = 0.0
         self.group_censored_exp_sec = 0.0
 
-        # Saturation & spatial cohesion metrics
         self.free_seats_at_choice = -1
         self.free_clusters_at_choice = -1
         self.mean_initial_occlusion = 0.0
         self.cluster_cohesion = 0.0
 
-        # Hall metrics & history
         self.total_served = 0
         self.temp_up = 22.0
         self.temp_down = 20.5
@@ -635,7 +633,7 @@ class GroupCanteenSim:
         total_dur = 0.0
         do_rec = self.record_trajectories or force_record
         if do_rec:
-            agent.extend_hold_until(t_cur, agent.state)
+            agent.finish_hold_at(t_cur)
         for i in range(len(pts) - 1):
             p0, p1 = pts[i], pts[i + 1]
             seg_len = dist2d(p0, p1)
@@ -653,7 +651,6 @@ class GroupCanteenSim:
         t0 = self.engine.now
         t1 = min(self.engine.end_time, t0 + duration)
         if self.record_trajectories or force_record:
-            agent.extend_hold_until(t0, agent.state)
             agent.add_segment(t0, t1, agent.floor, agent.pos, agent.pos, state_name)
         agent.state = state_name
 
@@ -664,8 +661,6 @@ class GroupCanteenSim:
 
         def on_acquired():
             t0 = self.engine.now
-            if do_rec:
-                agent.extend_hold_until(t0, agent.state)
             lane_x = float(STAIR_RECT.centerx - 24) if direction == 'DOWN' else float(STAIR_RECT.centerx + 24)
             if direction == 'DOWN':
                 p_top = (lane_x, float(OUTDOOR_UP_RECT.top + 10))
@@ -770,7 +765,7 @@ class GroupCanteenSim:
 
     # --- BACKGROUND STUDENT FLOW ---
     def schedule_student_arrivals(self):
-        scale = max(0.1, self.demand_scale)
+        scale = max(0.01, self.demand_scale)
 
         def spawn_wave():
             if self.engine.now > 78 * 60.0:
@@ -932,7 +927,7 @@ class GroupCanteenSim:
                 self.hold_state(ag, 30.0, 'WAITING_SEAT')
                 self.engine.schedule(30.0, lambda: self._seat_bg_student(ag, gid, eat_dur))
 
-    # --- TARGET GROUP PROCESS (PAPER 2 v2.2) ---
+    # --- TARGET GROUP PROCESS (PAPER 2 v2.3) ---
     def schedule_target_group(self):
         def spawn_group():
             self.group_status = "ACTIVE"
@@ -951,10 +946,8 @@ class GroupCanteenSim:
             if use_scout:
                 scout = self.target_members[0]
                 if self.scout_head_start:
-                    # Scout skips water queue and immediately reserves table
                     self._dispatch_group_scout(scout, total_dwell)
                 else:
-                    # Scout queues for water with group, then races ahead to reserve before others
                     self._member_visit_water(
                         scout, total_dwell,
                         on_water_done=lambda: self._dispatch_group_scout(scout, total_dwell)
@@ -975,7 +968,6 @@ class GroupCanteenSim:
             chosen = self.select_group_chairs(self.target_floor, self.group_size, 'CLUSTER_PREF', self.rng_group)
             if len(chosen) < self.group_size:
                 if cur_wait >= self.max_wait_sec:
-                    # Patience exhausted: reserve whatever seats exist (partial/split) or fallback
                     free_here = sorted(
                         [c for c in self.chairs if c.floor == self.target_floor and c.state == 'FREE'],
                         key=self.seat_utility, reverse=True
@@ -1016,7 +1008,7 @@ class GroupCanteenSim:
         dur_m = self.walk_to(m, MACHINE_POINT, state_name='TO_MACHINE', force_record=True)
 
         def at_machine():
-            self.hold_state(m, 120.0, 'IN_MACHINE_QUEUE', force_record=True)
+            self.hold_state(m, 300.0, 'IN_MACHINE_QUEUE', force_record=True)
 
             def on_machine():
                 self.hold_state(m, 6.0, 'USING_MACHINE', force_record=True)
@@ -1052,11 +1044,11 @@ class GroupCanteenSim:
             dur_c = self.walk_to(m, m.chair.pos, state_name='HERO_TO_CHAIR', force_record=True)
             self.engine.schedule(dur_c, lambda: self._seat_single_member(m, total_dwell))
         elif waited_sec >= self.max_wait_sec:
-            # Try opposite floor once if patience runs out, otherwise exit
             alt_floor = 'UP' if floor == 'DOWN' else 'DOWN'
             alt_cand = self.select_group_chairs(alt_floor, 1, 'CLUSTER_PREF', self.rng_group)
             if alt_cand:
                 self.fallback_used = 'SWITCH_FLOOR'
+                self.final_floor = alt_floor
                 exit_pt = DOOR_DOWN_PT if floor == 'DOWN' else DOOR_UP_PT
                 dir_st = 'UP' if floor == 'DOWN' else 'DOWN'
                 dur_s = self.walk_to(m, exit_pt, state_name='TO_STAIRS', force_record=True)
@@ -1075,9 +1067,12 @@ class GroupCanteenSim:
         def one_done(m):
             completed_water[0] += 1
             if completed_water[0] < self.group_size:
-                # Hold in WAIT_TEAM; extend_hold_until will cleanly close this segment when the last teammate finishes
                 self.hold_state(m, 300.0, 'WAIT_TEAM', force_record=True)
                 return
+
+            # Explicitly close WAIT_TEAM holds for all teammates at current simulation time
+            for mem in self.target_members:
+                mem.finish_hold_at(self.engine.now)
 
             if self.target_floor == 'UP':
                 self._joint_choose_and_seat('UP', total_dwell, 0.0)
@@ -1092,6 +1087,8 @@ class GroupCanteenSim:
                             if moved_down[0] < self.group_size:
                                 self.hold_state(agent_obj, 300.0, 'WAIT_TEAM', force_record=True)
                             else:
+                                for all_mem in self.target_members:
+                                    all_mem.finish_hold_at(self.engine.now)
                                 self._joint_choose_and_seat('DOWN', total_dwell, 0.0)
 
                         self.traverse_stairs(agent_obj, 'DOWN', on_down, force_record=True)
@@ -1109,11 +1106,11 @@ class GroupCanteenSim:
         chosen = self.select_group_chairs(floor, self.group_size, self.policy, self.rng_group)
         if len(chosen) < self.group_size:
             if waited_sec >= self.max_wait_sec:
-                # Patience exhausted: 1) try opposite floor if >= K seats exist; 2) split across available seats; 3) abandon
                 alt_floor = 'UP' if floor == 'DOWN' else 'DOWN'
                 alt_chosen = self.select_group_chairs(alt_floor, self.group_size, self.policy, self.rng_group)
                 if len(alt_chosen) == self.group_size:
                     self.fallback_used = 'SWITCH_FLOOR'
+                    self.final_floor = alt_floor
                     moved = [0]
                     exit_pt = DOOR_DOWN_PT if floor == 'DOWN' else DOOR_UP_PT
                     dir_st = 'UP' if floor == 'DOWN' else 'DOWN'
@@ -1126,6 +1123,8 @@ class GroupCanteenSim:
                                 if moved[0] < self.group_size:
                                     self.hold_state(agent_obj, 300.0, 'WAIT_TEAM', force_record=True)
                                 else:
+                                    for all_mem in self.target_members:
+                                        all_mem.finish_hold_at(self.engine.now)
                                     self._joint_choose_and_seat(alt_floor, total_dwell, 0.0)
 
                             self.traverse_stairs(agent_obj, dir_st, on_sw, force_record=True)
@@ -1170,7 +1169,7 @@ class GroupCanteenSim:
         max_same_table = max(table_counts.values())
         self.cluster_cohesion = max_same_table / len(chosen)
         self.group_outcome = (
-            f"K={self.group_size} [{self.policy}] {self.target_floor} "
+            f"K={self.group_size} [{self.policy}] {self.final_floor} "
             f"(occ {int(self.mean_initial_occlusion*100)}%, coh {int(self.cluster_cohesion*100)}%)"
         )
 
@@ -1461,6 +1460,7 @@ def _worker_run_group_scenario(args_tuple):
                 'staff_patrol_duty_pct': duty_pct,
                 'group_size': group_size,
                 'floor': floor,
+                'final_floor': sim.final_floor,
                 'policy': policy,
                 'spillover_gamma': spillover_gamma,
                 'facing_mode': facing_mode,
@@ -1493,8 +1493,8 @@ def _worker_run_group_scenario(args_tuple):
 def run_group_sweep(runs_per_point=500, base_seed=1, spillover_gamma=0.50,
                     facing_mode='awareness', demand_scale=1.0,
                     scout_head_start=True, max_wait_sec=240.0,
-                    summary_csv="group_matrix_v22.csv",
-                    episodes_csv="group_episodes_v22.csv"):
+                    summary_csv="group_matrix_v23.csv",
+                    episodes_csv="group_episodes_v23.csv"):
     t0 = time.perf_counter()
     intervals_sec = [0.0, 20 * 60.0, 10 * 60.0, 4 * 60.0]
     n_workers = max(1, (os.cpu_count() or 4) - 1)
@@ -1502,7 +1502,7 @@ def run_group_sweep(runs_per_point=500, base_seed=1, spillover_gamma=0.50,
     total_eps = len(intervals_sec) * cells_per_iv * runs_per_point
 
     print("=======================================================================================================================================================", flush=True)
-    print(f"ASHANA v2.2 — Final Sweep ({n_workers} workers) | N={runs_per_point}/cell ({total_eps} eps) | demand={demand_scale}, head_start={scout_head_start}, patience={max_wait_sec}s", flush=True)
+    print(f"ASHANA v2.3 — Final Sweep ({n_workers} workers) | N={runs_per_point}/cell ({total_eps} eps) | demand={demand_scale}, head_start={scout_head_start}, patience={max_wait_sec}s", flush=True)
     print("=======================================================================================================================================================", flush=True)
     print(f"{'K':<3} | {'Patrol':<15} | {'Floor':<5} | {'RAND':<7} | {'CLUST':<7} | {'SCOUT':<7} | {'WORST':<7} | {'SeatOK(R/C/S)':<17} | {'WaitSeat(s)'} | {'WaitTeam(s)'}", flush=True)
     print("-" * 125, flush=True)
@@ -1575,6 +1575,8 @@ def run_group_sweep(runs_per_point=500, base_seed=1, spillover_gamma=0.50,
 
     elapsed = time.perf_counter() - t0
     print("=======================================================================================================================================================", flush=True)
+    os.makedirs(os.path.dirname(os.path.abspath(summary_csv)), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(episodes_csv)), exist_ok=True)
     with open(summary_csv, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(summary_rows[0].keys()))
         writer.writeheader()
@@ -1588,106 +1590,8 @@ def run_group_sweep(runs_per_point=500, base_seed=1, spillover_gamma=0.50,
     print(f"Episode log   -> {os.path.abspath(episodes_csv)}", flush=True)
 
 
-def draw_replay_frame(screen, sim, play_time, speed_mult, font, small_font, title_font, recording=False, video_sec=0.0):
-    screen.fill(BG_COLOR)
-
-    idx = min(len(sim.telemetry_history) - 1, max(0, int(play_time)))
-    _, t_up, t_down, up_cnt, down_cnt, cur_susp, _ = sim.telemetry_history[idx]
-
-    screen.blit(title_font.render(f"ASHANA v2.2 — Group K={sim.group_size} [{sim.target_floor}_{sim.policy}]", True, TEXT_COLOR), (40, 14))
-    if recording:
-        screen.blit(font.render(f"● REC MP4 ({video_sec:.1f}s) — press G to save", True, (239, 68, 68)), (730, 18))
-    screen.blit(title_font.render(f"Time: {sim.format_time(play_time)} / 14:00 | {int(speed_mult)}x", True, (56, 189, 248)), (1120, 14))
-
-    screen.blit(font.render(f"UPPER LEVEL | T = {t_up:.1f}°C | Active: {up_cnt}", True, (252, 165, 165)), (40, 52))
-    screen.blit(font.render(f"LOWER LEVEL | T = {t_down:.1f}°C | Active: {down_cnt}", True, (147, 197, 253)), (790, 52))
-
-    pygame.draw.rect(screen, FLOOR_UP, UP_RECT, border_radius=8)
-    pygame.draw.rect(screen, FLOOR_DOWN, DOWN_RECT, border_radius=8)
-    pygame.draw.rect(screen, OUTDOOR_COLOR, OUTDOOR_UP_RECT, border_radius=5)
-    pygame.draw.rect(screen, STAIR_COLOR, STAIR_RECT, border_radius=6)
-    pygame.draw.rect(screen, OUTDOOR_COLOR, OUTDOOR_DOWN_RECT, border_radius=5)
-
-    pygame.draw.rect(screen, (120, 130, 150), UP_RECT, 3, border_radius=8)
-    pygame.draw.rect(screen, (120, 130, 150), DOWN_RECT, 3, border_radius=8)
-    pygame.draw.rect(screen, (120, 130, 150), STAIR_RECT, 2, border_radius=6)
-
-    pygame.draw.rect(screen, ZONE_WC, WC_UP_RECT, 2, border_radius=4)
-    screen.blit(small_font.render("WC (M | F)", True, TEXT_COLOR), (WC_UP_RECT.centerx - 32, WC_UP_RECT.centery - 8))
-    pygame.draw.rect(screen, ZONE_WC, WC_DOWN_RECT, 2, border_radius=4)
-    screen.blit(small_font.render("WC (F | M)", True, TEXT_COLOR), (WC_DOWN_RECT.centerx - 32, WC_DOWN_RECT.centery - 8))
-
-    pygame.draw.rect(screen, ZONE_GARBAGE, GARBAGE_RECT, border_radius=4)
-    screen.blit(small_font.render("GARB", True, TEXT_COLOR), (GARBAGE_RECT.left + 3, GARBAGE_RECT.centery - 8))
-    pygame.draw.rect(screen, ZONE_MACHINE, MACHINE_RECT, border_radius=4)
-    screen.blit(small_font.render("WATER/DRINK", True, (15, 23, 42)), (MACHINE_RECT.left + 4, MACHINE_RECT.centery - 7))
-    pygame.draw.rect(screen, ZONE_FOOD, FOOD_TAKE_RECT, border_radius=4)
-    screen.blit(small_font.render("FOOD TAKE", True, TEXT_COLOR), (FOOD_TAKE_RECT.left + 48, FOOD_TAKE_RECT.centery - 7))
-
-    pygame.draw.rect(screen, DOOR_COLOR, DOOR_UP)
-    pygame.draw.rect(screen, DOOR_COLOR, DOOR_DOWN)
-
-    for w in WALLS:
-        pygame.draw.rect(screen, PILLAR_COLOR, w, border_radius=3)
-        screen.blit(small_font.render("WALL", True, WALL_COLOR), (w.centerx - 16, w.centery - 7))
-
-    for t in sim.tables:
-        pygame.draw.rect(screen, TABLE_COLOR, t.rect, border_radius=3)
-        pygame.draw.rect(screen, (95, 70, 48), t.rect, 1, border_radius=3)
-
-    for c in sim.chairs:
-        box = pygame.Rect(int(c.pos[0]) - 5, int(c.pos[1]) - 5, 10, 10)
-        pygame.draw.rect(screen, CHAIR_FREE, box, border_radius=2)
-
-    for ag in sim.agents:
-        if ag.role != 'STUDENT':
-            continue
-        samp = ag.sample_at(play_time)
-        if not samp:
-            continue
-        _, pos, _, has_tray, _ = samp
-        col = COLOR_BG_SCOUT if ag.is_scout else COLOR_STUDENT
-        pygame.draw.circle(screen, col, (int(pos[0]), int(pos[1])), 6)
-        if has_tray:
-            pygame.draw.rect(screen, (250, 204, 21), (int(pos[0]) - 5, int(pos[1]) - 9, 10, 3))
-
-    _, s_pos, s_ang, cone_len = sim.get_staff_pose_at(play_time)
-    cone_surf = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-    p1 = s_pos
-    p2 = (s_pos[0] + cone_len * math.cos(s_ang - 0.62), s_pos[1] + cone_len * math.sin(s_ang - 0.62))
-    p3 = (s_pos[0] + cone_len * math.cos(s_ang + 0.62), s_pos[1] + cone_len * math.sin(s_ang + 0.62))
-    pygame.draw.polygon(cone_surf, (239, 68, 68, 55), [p1, p2, p3])
-    screen.blit(cone_surf, (0, 0))
-    pygame.draw.circle(screen, COLOR_STAFF, (int(s_pos[0]), int(s_pos[1])), 8)
-    pygame.draw.circle(screen, (255, 255, 255), (int(s_pos[0]), int(s_pos[1])), 8, 2)
-
-    pol_colors = {
-        'RAND': COLOR_GROUP_RAND,
-        'CLUSTER_PREF': COLOR_GROUP_PREF,
-        'SCOUT_RESERVE': COLOR_GROUP_SCOUT,
-        'WORST': COLOR_GROUP_WORST,
-    }
-    g_col = pol_colors.get(sim.policy, COLOR_GROUP_PREF)
-    for m in sim.target_members:
-        ms = m.sample_at(play_time)
-        if ms:
-            _, m_pos, _, _, _ = ms
-            ring_col = (250, 204, 21) if m.is_scout else g_col
-            pygame.draw.circle(screen, ring_col, (int(m_pos[0]), int(m_pos[1])), 13, 2)
-            pygame.draw.circle(screen, g_col, (int(m_pos[0]), int(m_pos[1])), 7)
-            pygame.draw.circle(screen, (255, 255, 255), (int(m_pos[0]), int(m_pos[1])), 7, 2)
-
-    panel_rect = pygame.Rect(40, 760, 1360, 108)
-    pygame.draw.rect(screen, (18, 20, 26), panel_rect, border_radius=6)
-    pygame.draw.rect(screen, (70, 78, 95), panel_rect, 1, border_radius=6)
-
-    grp_txt = f"GROUP [{sim.target_floor}_{sim.policy}]: {sim.group_outcome} | MaxRisk: {int(cur_susp)}% | Patrol: {sim.patrol_interval/60:.0f}m"
-    screen.blit(font.render(grp_txt, True, g_col), (55, 780))
-    screen.blit(small_font.render("[SPACE] Pause | [1/2/3] Speed | [M] Policy | [K] Group Size (1/2/3/4/6) | [F] Floor | [G] MP4 | [R] New Seed", True, MUTED_TEXT), (55, 825))
-
-
 def main():
-    parser = argparse.ArgumentParser(description="ASHANA v2.2 — Final Group Coordination Experiment")
+    parser = argparse.ArgumentParser(description="ASHANA v2.3 — Final Group Coordination Experiment")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--sweep", action="store_true", help="Run final group factorial sweep and save CSVs")
     parser.add_argument("--runs", type=int, default=500, help="Scenarios per cell")
@@ -1697,11 +1601,11 @@ def main():
     parser.add_argument("--policy", type=str, choices=GROUP_POLICIES, default='SCOUT_RESERVE')
     parser.add_argument("--spillover", type=float, default=0.50)
     parser.add_argument("--facing-mode", type=str, choices=['awareness', 'visibility'], default='awareness')
-    parser.add_argument("--demand-scale", type=float, default=1.0, help="Arrival rate multiplier (1.0=peak ~718, 0.65=moderate ~470)")
+    parser.add_argument("--demand-scale", type=float, default=1.0, help="Arrival rate multiplier (1.0=peak ~718, 0.08=moderate ~350)")
     parser.add_argument("--no-scout-head-start", action="store_true", help="Force scout to queue for water with group before reserving")
     parser.add_argument("--max-wait-sec", type=float, default=240.0, help="Patience limit before floor switch / split seating")
-    parser.add_argument("--csv", type=str, default="group_matrix_v22.csv")
-    parser.add_argument("--episodes-csv", type=str, default="group_episodes_v22.csv")
+    parser.add_argument("--csv", type=str, default="group_behavior/data/group_matrix_v23.csv")
+    parser.add_argument("--episodes-csv", type=str, default="group_behavior/data/group_episodes_v23.csv")
     args = parser.parse_args()
 
     head_start = not args.no_scout_head_start
@@ -1719,103 +1623,6 @@ def main():
             episodes_csv=args.episodes_csv
         )
         return
-
-    cur_seed = args.seed
-    pol_idx = GROUP_POLICIES.index(args.policy)
-    size_idx = GROUP_SIZES.index(args.group_size)
-    floor_idx = FLOORS.index(args.floor)
-
-    def make_sim():
-        return GroupCanteenSim(
-            seed=cur_seed,
-            patrol_interval=args.patrol_min * 60.0,
-            target_floor=FLOORS[floor_idx],
-            group_size=GROUP_SIZES[size_idx],
-            policy=GROUP_POLICIES[pol_idx],
-            spillover_gamma=args.spillover,
-            facing_mode=args.facing_mode,
-            demand_scale=args.demand_scale,
-            scout_head_start=head_start,
-            max_wait_sec=args.max_wait_sec,
-            record_trajectories=True
-        ).run()
-
-    sim = make_sim()
-
-    pygame.init()
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    pygame.display.set_caption("ASHANA v2.2 — Group Behavior & Coordination Replay")
-    clock = pygame.time.Clock()
-    font = pygame.font.SysFont("Menlo", 14, bold=True)
-    small_font = pygame.font.SysFont("Menlo", 12)
-    title_font = pygame.font.SysFont("Menlo", 18, bold=True)
-
-    play_time = 0.0
-    speed_mult = 15.0
-    paused = False
-    recording = False
-    video_writer = None
-    written_frames = 0
-    out_path = os.path.abspath("ashana_v22_group_replay.mp4")
-
-    running = True
-    while running:
-        real_dt = min(clock.tick(FPS) / 1000.0, 0.05)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                running = False
-            elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_SPACE:
-                    paused = not paused
-                elif event.key == pygame.K_1:
-                    speed_mult = 5.0
-                elif event.key == pygame.K_2:
-                    speed_mult = 15.0
-                elif event.key == pygame.K_3:
-                    speed_mult = 30.0
-                elif event.key == pygame.K_m:
-                    pol_idx = (pol_idx + 1) % len(GROUP_POLICIES)
-                    sim = make_sim(); play_time = 0.0
-                elif event.key == pygame.K_k:
-                    size_idx = (size_idx + 1) % len(GROUP_SIZES)
-                    sim = make_sim(); play_time = 0.0
-                elif event.key == pygame.K_f:
-                    floor_idx = (floor_idx + 1) % len(FLOORS)
-                    sim = make_sim(); play_time = 0.0
-                elif event.key == pygame.K_r:
-                    cur_seed += 1
-                    sim = make_sim(); play_time = 0.0
-                elif event.key == pygame.K_g and HAS_VIDEO:
-                    if not recording:
-                        video_writer = imageio.get_writer(out_path, fps=30, codec="libx264", quality=7, pixelformat="yuv420p")
-                        recording = True
-                        written_frames = 0
-                    else:
-                        recording = False
-                        video_writer.close()
-                        video_writer = None
-
-        if not paused and play_time < sim.engine.end_time:
-            play_time = min(sim.engine.end_time, play_time + real_dt * speed_mult)
-
-        draw_replay_frame(screen, sim, play_time, speed_mult, font, small_font, title_font, recording, written_frames / 30.0)
-
-        if recording and video_writer is not None:
-            raw_str = pygame.image.tostring(screen, "RGB")
-            frame = np.frombuffer(raw_str, dtype=np.uint8).reshape((HEIGHT, WIDTH, 3))
-            video_writer.append_data(frame)
-            written_frames += 1
-            if play_time >= sim.engine.end_time:
-                recording = False
-                video_writer.close()
-                video_writer = None
-
-        pygame.display.flip()
-
-    if video_writer is not None:
-        video_writer.close()
-    pygame.quit()
-    sys.exit()
 
 
 if __name__ == "__main__":

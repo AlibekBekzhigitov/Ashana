@@ -36,9 +36,9 @@ def find_csv(filename):
     )
 
 
-peak = pd.read_csv(find_csv("group_episodes_v22_peak.csv"))
-mod = pd.read_csv(find_csv("group_episodes_v22_mod.csv"))
-nohead = pd.read_csv(find_csv("group_episodes_v22_nohead.csv"))
+peak = pd.read_csv(find_csv("group_episodes_v23_peak.csv"))
+mod = pd.read_csv(find_csv("group_episodes_v23_mod.csv"))
+nohead = pd.read_csv(find_csv("group_episodes_v23_nohead.csv"))
 
 plt.rcParams.update({
     'font.size': 10,
@@ -133,7 +133,7 @@ def generate_figures():
     axes[1].legend(loc='upper right', frameon=True)
     st1 = fig.suptitle('Figure 1. Joint Success Rate (Seated & Undetected, S < 100) Under Active Patrols', fontweight='bold', y=1.03)
     plt.tight_layout()
-    save_fig(fig, st1, 'fig1_success_rate_v22')
+    save_fig(fig, st1, 'fig1_success_rate_v23')
 
     # Figure 2: Seat-Waiting Penalty & Threshold Crossing Rate on UP
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.4))
@@ -157,7 +157,7 @@ def generate_figures():
     axes[1].legend(loc='upper left', frameon=True)
     st2 = fig.suptitle('Figure 2. Mechanism Decomposition on Upper Level: Waiting Scarcity vs. Detection Risk', fontweight='bold', y=1.03)
     plt.tight_layout()
-    save_fig(fig, st2, 'fig2_mechanism_up_v22')
+    save_fig(fig, st2, 'fig2_mechanism_up_v23')
 
     # Figure 3: Scout Head-Start Ablation & Cohesion Decay
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.4))
@@ -192,10 +192,10 @@ def generate_figures():
     axes[1].legend(loc='upper right', ncol=2, frameon=True, fontsize=7.5)
     st3 = fig.suptitle('Figure 3. Coordination Ablation & Congestion-Driven Group Fragmentation', fontweight='bold', y=1.03)
     plt.tight_layout()
-    save_fig(fig, st3, 'fig3_ablation_cohesion_v22')
+    save_fig(fig, st3, 'fig3_ablation_cohesion_v23')
 
     contrasts_df = compute_paired_contrasts(peak)
-    contrasts_path = os.path.join(OUT_DATA_DIR, 'paired_contrasts_v22_peak.csv')
+    contrasts_path = os.path.join(OUT_DATA_DIR, 'paired_contrasts_v23_peak.csv')
     contrasts_df.to_csv(contrasts_path, index=False)
     print(f"Saved figures (PNG + PDF) to -> {OUT_FIG_DIR}")
     print(f"Saved paired contrasts CSV   -> {contrasts_path}")
